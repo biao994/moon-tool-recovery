@@ -150,13 +150,14 @@ test "C3 before_receipt: probe skips blind double-write" {
     @moon_tool_recovery.BeforeReceipt,
   )
   assert_eq(crashed.entry.status, @moon_tool_recovery.Unknown)
-  let (recovered, log_after) = @moon_tool_recovery.recover_once(
+  let recovered = @moon_tool_recovery.recover_once(
     crashed.entry,
     crashed.log_text,
   )
   assert_eq(recovered.decision, @moon_tool_recovery.Skip)
+  assert_eq(recovered.probe, Some(@moon_tool_recovery.ConfirmedDone))
   assert_eq(
-    @moon_tool_recovery.probe_side_effect_log(log_after, "c3"),
+    @moon_tool_recovery.probe_side_effect_log(recovered.log_text, "c3"),
     @moon_tool_recovery.ConfirmedDone,
   )
   let blind = @moon_tool_recovery.blind_retry_once(
@@ -184,7 +185,7 @@ test "human queue receives still-unknown" {
 }
 
 ///|
-test "C1 after_intent: recover redispatches without probe double-write" {
+test "C1 after_intent: recover redispatches without probe" {
   let crashed = @moon_tool_recovery.simulate_side_effect_sleep(
     "c1",
     "fp:c1",
@@ -192,33 +193,40 @@ test "C1 after_intent: recover redispatches without probe double-write" {
     @moon_tool_recovery.AfterIntent,
   )
   assert_eq(crashed.entry.status, @moon_tool_recovery.Recorded)
-  let (recovered, log_after) = @moon_tool_recovery.recover_once(
+  let recovered = @moon_tool_recovery.recover_once(
     crashed.entry,
     crashed.log_text,
   )
   assert_eq(recovered.decision, @moon_tool_recovery.Retry)
+  assert_true(recovered.probe is None)
   assert_eq(recovered.entry.status, @moon_tool_recovery.Done)
   assert_eq(
-    @moon_tool_recovery.probe_side_effect_log(log_after, "c1"),
+    @moon_tool_recovery.probe_side_effect_log(recovered.log_text, "c1"),
     @moon_tool_recovery.ConfirmedDone,
   )
 }
 
 ///|
-test "C2 mid_tool: already appended so probe skips" {
+test "C2 mid_tool before append: probe ConfirmedNotDone then redispatch" {
   let crashed = @moon_tool_recovery.simulate_side_effect_sleep(
     "c2",
     "fp:c2",
     "",
     @moon_tool_recovery.MidTool,
   )
-  let (recovered, log_after) = @moon_tool_recovery.recover_once(
+  assert_eq(crashed.entry.status, @moon_tool_recovery.Unknown)
+  assert_eq(
+    @moon_tool_recovery.probe_side_effect_log(crashed.log_text, "c2"),
+    @moon_tool_recovery.ConfirmedNotDone,
+  )
+  let recovered = @moon_tool_recovery.recover_once(
     crashed.entry,
     crashed.log_text,
   )
-  assert_eq(recovered.decision, @moon_tool_recovery.Skip)
+  assert_eq(recovered.decision, @moon_tool_recovery.Retry)
+  assert_eq(recovered.probe, Some(@moon_tool_recovery.ConfirmedNotDone))
   assert_eq(
-    @moon_tool_recovery.probe_side_effect_log(log_after, "c2"),
+    @moon_tool_recovery.probe_side_effect_log(recovered.log_text, "c2"),
     @moon_tool_recovery.ConfirmedDone,
   )
 }
@@ -243,9 +251,12 @@ test "A/B preliminary: B duplicates 0; A duplicates on C3/C4 > 0" {
   assert_eq(b.task_count, 20)
   assert_eq(b.duplicate_side_effects, 0)
   assert_eq(b.success, 20)
-  assert_true(a.duplicate_side_effects > 0)
-  // C3+C4 = 10 tasks; blind retry after append doubles each → at least 10 dups
-  assert_true(a.duplicate_side_effects >= 10)
+  assert_eq(b.confirmed_done, 10)
+  assert_eq(b.confirmed_not_done, 5)
+  // C1 redispatches with probe=None — not counted in probe columns
+  assert_eq(a.success, 10)
+  // C3+C4 = 10 tasks; blind retry after append doubles each
+  assert_eq(a.duplicate_side_effects, 10)
   assert_true(b.still_unknown * 100 / b.task_count <= 10)
   assert_true(b.dispatch_count < a.dispatch_count)
 }

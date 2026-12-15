@@ -163,16 +163,20 @@ pub fn run_group_b(tasks : Array[EvalTask]) -> EvalMetrics {
         )
       }
       Recorded | Unknown => {
-        let (outcome, log_after) = recover_once(crashed.entry, crashed.log_text)
+        let outcome = recover_once(crashed.entry, crashed.log_text)
         match outcome.decision {
           Retry => dispatches = dispatches + 1
           Skip | HumanQueue => ()
         }
-        metrics = record_probe(metrics, outcome.probe)
+        // Only count a probe when one actually ran (Unknown path).
+        match outcome.probe {
+          Some(probe) => metrics = record_probe(metrics, probe)
+          None => ()
+        }
         metrics = finalize_task(
           metrics,
           task.id,
-          log_after,
+          outcome.log_text,
           outcome.entry,
           dispatches,
           human=outcome.decision == HumanQueue,
