@@ -1,0 +1,8 @@
+_build/
+.target/
+.mooncakes/
+*.exe
+*.o
+*.a
+.DS_Store
+pkg.generated.mbti

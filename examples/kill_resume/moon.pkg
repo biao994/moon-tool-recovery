@@ -1,0 +1,7 @@
+import {
+  "biao994/moon-tool-recovery/moon_tool_recovery" @recovery,
+}
+
+pkgtype(kind: "executable")
+
+supported_targets = "+js+native+wasm-gc"
