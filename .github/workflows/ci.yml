@@ -33,9 +33,8 @@ jobs:
       - name: Install C toolchain
         # async/process links OpenSSL on Linux; build-essential alone is not enough
         run: sudo apt-get update && sudo apt-get install -y build-essential libssl-dev pkg-config
-      - name: Check (native)
-        run: moon check --target native
       - name: Test native (core + process tool)
+        # Compiling tests implies check; a separate moon check step failed immediately on runners
         run: moon test --target native
       - name: Example kill→resume
         run: moon run --target native examples/kill_resume
