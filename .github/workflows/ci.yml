@@ -10,7 +10,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Setup MoonBit
-        uses: moonbitlang/setup-moonbit@v1
+        uses: hustcer/setup-moonbit@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Format check
         run: moon fmt --check
       - name: Check / test (js packages)
@@ -25,7 +27,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Setup MoonBit
-        uses: moonbitlang/setup-moonbit@v1
+        uses: hustcer/setup-moonbit@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Install C toolchain
         run: sudo apt-get update && sudo apt-get install -y build-essential
       - name: Test native (core + process tool)
