@@ -38,7 +38,7 @@ fn side_effect_cmd(
   let sleep_expr = if rem == 0 {
     "sleep \{secs}"
   } else {
-    "sleep \{secs\}.\{rem}"
+    "sleep \{secs}.\{rem}"
   }
   let script = "printf '%s\\n' '\{line}' >> '\{log_path}'; \{sleep_expr}"
   ("sh", ["-c", script])

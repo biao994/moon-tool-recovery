@@ -44,11 +44,7 @@ pub fn simulate_side_effect_sleep(
     MidTool => {
       // C2: dispatched, crash before side effect → Unknown with no log line.
       let dispatched = mark_dispatched(recorded).unwrap()
-      {
-        entry: mark_unknown(dispatched).unwrap(),
-        log_text,
-        receipt: false,
-      }
+      { entry: mark_unknown(dispatched).unwrap(), log_text, receipt: false, }
     }
     BeforeReceipt => {
       // C3: side effect done, receipt not written → Unknown with line present.
@@ -133,14 +129,13 @@ pub fn recover_once(
     Unknown => {
       let outcome = reconcile_log(entry, log_text).unwrap()
       match outcome.decision {
-        Skip | HumanQueue => {
+        Skip | HumanQueue =>
           {
             entry: outcome.entry,
             decision: outcome.decision,
             probe: Some(outcome.probe),
             log_text,
           }
-        }
         Retry => {
           let again = simulate_side_effect_sleep(
             entry.intent_id,
