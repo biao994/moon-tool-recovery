@@ -16,8 +16,11 @@ Requires [MoonBit CLI](https://www.moonbitlang.com/download/).
 
 # From a clone of this repo:
 moon check --target js
+moon build --target js
 moon test --target js
 ```
+
+CI (GitHub Actions) runs **fmt → check → build → test** on js, and **check → build → test** on native (`libssl-dev` on Ubuntu). Native `moon check` is `continue-on-error` because that step once failed immediately on runners; build and test are required.
 
 **Windows native:** install MSVC (“Desktop development with C++”), use *Developer PowerShell for VS*, or run `vcvars64.bat` in that shell.
 
