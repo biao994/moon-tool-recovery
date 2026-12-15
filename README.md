@@ -2,11 +2,22 @@
 
 Tool-side UNKNOWN adjudication for Agents: when a tool was dispatched but the receipt is missing, probe the observable side effect first, then Skip / Retry / HumanQueue — instead of blind retry.
 
-> Not generic durable execution. Journal is a minimal carrier (`intent_id` + status + side-effect fingerprint). For step replay use [`moonbitlang/workflow`](https://mooncakes.io). This library is an optional probe layer above it.
+> Not generic durable execution. Journal is a minimal carrier (`intent_id` + status + side-effect fingerprint). For step replay use [`moonbitlang/workflow`](https://mooncakes.io/docs/moonbitlang/workflow). This library is an optional probe layer above it.
+
+See also [docs/adr/0001-probe-vs-workflow.md](docs/adr/0001-probe-vs-workflow.md).
 
 ## Install / build
 
 Requires [MoonBit CLI](https://www.moonbitlang.com/download/).
+
+```bash
+# After publish (planned):
+# moon add biao994/moon-tool-recovery
+
+# From a clone of this repo:
+moon check --target js
+moon test --target js
+```
 
 **Windows native:** install MSVC (“Desktop development with C++”), use *Developer PowerShell for VS*, or run `vcvars64.bat` in that shell.
 
@@ -25,6 +36,21 @@ moon run --target native examples/kill_resume
 | `moon_tool_recovery/` | Journal + probe + reconcile + in-process A/B eval |
 | `native_tool/` | `@process` `side_effect_sleep` + cancel mid-sleep (native only) |
 
+## Minimal API example
+
+```moonbit
+// Record → dispatch → (timeout) mark Unknown → probe log → decide
+let entry = @moon_tool_recovery.record_intent("order-1", "fp:order-1")
+let dispatched = @moon_tool_recovery.mark_dispatched(entry).unwrap()
+let unknown = @moon_tool_recovery.mark_unknown(dispatched).unwrap()
+let log = "SIDE_EFFECT order-1\n" // observable side-effect log
+let outcome = @moon_tool_recovery.reconcile_log(unknown, log).unwrap()
+// outcome.decision is Skip | Retry | HumanQueue
+// outcome.probe is ConfirmedDone | ConfirmedNotDone | StillUnknown
+```
+
+Probe runs only on `Unknown`. Happy path never probes.
+
 ## Core idea
 
 ```
@@ -33,18 +59,25 @@ intent → DISPATCHED → DONE
                                         Skip             Retry                HumanQueue
 ```
 
-Probe runs only on `Unknown`. Happy path never probes.
-
 ### A/B preliminary (20 tasks, in-process crash injection)
 
 Crash points are injected in-process (not OS `kill -9`). C1–C4 × 5 each. **A** = blind redispatch; **B** = probe.
 
+| Crash | Meaning |
+|-------|---------|
+| C1 | After intent, before dispatch |
+| C2 | Dispatched, **before** side-effect append |
+| C3 | Side effect done, receipt not written |
+| C4 | Receipt seen, status not persisted |
+
 | group | success | duplicate_side_effects | dispatch_count | probe CD/CN/SU | human_queue |
 |---|---:|---:|---:|---|---:|
-| A blind | 5 | 15 | 35 | 5/0/15 (75%) | 0 |
-| B probe | 20 | 0 | 20 | 15/5/0 (0%) | 0 |
+| A blind | 10 | 10 | 35 | 10/0/10 (50%) | 0 |
+| B probe | 20 | 0 | 25 | 10/5/0 (0%) | 0 |
 
 Reproduce: `moon run --target js examples/ab_eval`
+
+Notes: Group A “probe” column is a post-hoc measurement of the final log, not probes run during the run. Group B counts a probe only when status was `Unknown` (C1 redispatches with `probe=None` and is not counted).
 
 ### How the demo creates Unknown (native)
 
