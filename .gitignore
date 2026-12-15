@@ -7,3 +7,5 @@ _build/
 .DS_Store
 pkg.generated.mbti
 .vs/
+# Local planning notes (not part of the published package)
+docs/moon-tool-recovery-计划.md

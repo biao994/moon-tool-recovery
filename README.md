@@ -1,6 +1,6 @@
 # moon-tool-recovery
 
-Agent **tool-side UNKNOWN adjudication**: when a tool was dispatched but the receipt is missing, do **not** blind-retry. Probe the real side effect, then Skip / Retry / HumanQueue.
+Tool-side UNKNOWN adjudication for Agents: when a tool was dispatched but the receipt is missing, probe the observable side effect first, then Skip / Retry / HumanQueue — instead of blind retry.
 
 > Not generic durable execution. Journal is a minimal carrier (`intent_id` + status + side-effect fingerprint). For step replay use [`moonbitlang/workflow`](https://mooncakes.io). This library is an optional probe layer above it.
 
@@ -33,11 +33,11 @@ intent → DISPATCHED → DONE
                                         Skip             Retry                HumanQueue
 ```
 
-Probe runs **only** on `Unknown`. Happy path never probes.
+Probe runs only on `Unknown`. Happy path never probes.
 
 ### A/B preliminary (20 tasks, in-process crash injection)
 
-Not OS `kill -9`. C1–C4 × 5 each. **A** = blind redispatch; **B** = probe.
+Crash points are injected in-process (not OS `kill -9`). C1–C4 × 5 each. **A** = blind redispatch; **B** = probe.
 
 | group | success | duplicate_side_effects | dispatch_count | probe CD/CN/SU | human_queue |
 |---|---:|---:|---:|---|---:|
@@ -46,9 +46,9 @@ Not OS `kill -9`. C1–C4 × 5 each. **A** = blind redispatch; **B** = probe.
 
 Reproduce: `moon run --target js examples/ab_eval`
 
-### How we manufacture UNKNOWN (native)
+### How the demo creates Unknown (native)
 
-1. Spawn PowerShell/sh: append log line, then sleep several seconds  
+1. Spawn PowerShell/sh: append one side-effect log line, then sleep  
 2. Parent waits briefly, then `Process.cancel()`  
 3. Mark journal `Unknown`, `reconcile_log` → usually `ConfirmedDone` / `Skip`
 
@@ -58,16 +58,17 @@ Note: on Windows, avoid linking `async/fs` with `async/process` in one binary; f
 
 | Project | Role | Ours |
 |---------|------|------|
-| `moonbitlang/workflow` | Durable execution / step replay | We do **not** replace this |
+| `moonbitlang/workflow` | Durable execution / step replay | We do not replace this |
 | `vectie/moonclaw` | Turn/operation recovery, `outcome_unknown` to agent | We package probe three-state as a reusable library |
 | `liying-han/moonresilience` | Retry / circuit breaker | Adjacent, not UNKNOWN+probe |
 | `vectie/moongate` | Routing / usage | Not recovery |
 | `icyaaaww/moonguard` | File-plan preview | Not generic tool UNKNOWN |
 
-## Next
+## Roadmap
 
-- mooncakes.io publish + 30–60s demo video
-- optional durable journal on disk
+- Publish to mooncakes.io
+- Optional durable journal on disk
+- Short kill→resume demo recording
 
 ## License
 
