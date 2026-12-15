@@ -6,18 +6,23 @@ Agent **tool-side UNKNOWN adjudication**: when a tool was dispatched but the rec
 
 ## Install / build
 
-Requires [MoonBit CLI](https://www.moonbitlang.com/download/) (`moon` ≥ current nightly with `moon.mod`).
+Requires [MoonBit CLI](https://www.moonbitlang.com/download/).
+
+**Windows native:** install MSVC (“Desktop development with C++”), use *Developer PowerShell for VS*, or run `vcvars64.bat` in that shell.
 
 ```bash
-moon check --target js
-moon test --target js
-moon run --target js examples/kill_resume
+# Core state machine / probe (any backend)
+moon test --target js -p biao994/moon-tool-recovery/moon_tool_recovery
+
+# Real OS process tool + kill→probe (native)
+moon test --target native
+moon run --target native examples/kill_resume
 ```
 
-Module: `biao994/moon-tool-recovery`  
-Package: `biao994/moon-tool-recovery/moon_tool_recovery` (directory `moon_tool_recovery/`)
-
-Local native builds need a system C compiler (`gcc`/`clang`). CI and the default preferred target use **js** so the core state machine + probe tests run without a C toolchain.
+| Package | Role |
+|---------|------|
+| `moon_tool_recovery/` | Journal + probe + reconcile (js/native) |
+| `native_tool/` | `@process` `side_effect_sleep` + kill mid-sleep (native only) |
 
 ## Core idea
 
@@ -29,9 +34,15 @@ intent → DISPATCHED → DONE
 
 Probe runs **only** on `Unknown`. Happy path never probes.
 
-First tool model: append-only side-effect log (`SIDE_EFFECT <intent_id>`). Zero / one / many / half-written lines map to the three probe states.
+First tool: append-only side-effect log (`SIDE_EFFECT <intent_id>`), then sleep. Kill during sleep → probe sees the line → Skip. Blind retry double-writes.
 
-Current vertical slice simulates `side_effect_sleep` in-process (append log + crash points C1–C4). Real `@process.spawn` / native kill→resume and the 20-task A/B table are next milestones.
+### How we manufacture UNKNOWN (native)
+
+1. Spawn PowerShell/sh: append log line, then sleep several seconds  
+2. Parent waits briefly, then `Process.cancel()`  
+3. Mark journal `Unknown`, `reconcile_log` → usually `ConfirmedDone` / `Skip`
+
+Note: on Windows, this package avoids linking `async/fs` together with `async/process` in one binary (toolchain load crash); file helpers go through the shell.
 
 ## Relation to nearby projects
 
@@ -43,9 +54,10 @@ Current vertical slice simulates `side_effect_sleep` in-process (append log + cr
 | `vectie/moongate` | Routing / usage | Not recovery |
 | `icyaaaww/moonguard` | File-plan preview | Not generic tool UNKNOWN |
 
-## Example
+## Next
 
-`examples/kill_resume` simulates **C3** (side effect done, receipt not persisted): recovery skips; blind retry double-writes.
+- A/B 20-task table (`eval/`)
+- mooncakes.io publish + demo video
 
 ## License
 

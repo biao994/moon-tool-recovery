@@ -1,0 +1,8 @@
+import {
+  "biao994/moon-tool-recovery/moon_tool_recovery" @recovery,
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+}
+
+supported_targets = "native"

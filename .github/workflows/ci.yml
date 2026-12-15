@@ -5,7 +5,7 @@ on:
   pull_request:
 
 jobs:
-  test:
+  test-js:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -13,9 +13,20 @@ jobs:
         uses: moonbitlang/setup-moonbit@v1
       - name: Format check
         run: moon fmt --check
-      - name: Check
-        run: moon check --target js
-      - name: Test
-        run: moon test --target js
-      - name: Example
-        run: moon run --target js examples/kill_resume
+      - name: Check / test core on js
+        run: |
+          moon check --target js -p biao994/moon-tool-recovery/moon_tool_recovery
+          moon test --target js -p biao994/moon-tool-recovery/moon_tool_recovery
+
+  test-native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup MoonBit
+        uses: moonbitlang/setup-moonbit@v1
+      - name: Install C toolchain
+        run: sudo apt-get update && sudo apt-get install -y build-essential
+      - name: Test native (core + process tool)
+        run: moon test --target native
+      - name: Example kill→resume
+        run: moon run --target native examples/kill_resume

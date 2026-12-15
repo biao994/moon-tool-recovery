@@ -1,7 +1,10 @@
 import {
   "biao994/moon-tool-recovery/moon_tool_recovery" @recovery,
+  "biao994/moon-tool-recovery/native_tool",
+  "moonbitlang/core/async",
+  "moonbitlang/core/env",
 }
 
 pkgtype(kind: "executable")
 
-supported_targets = "+js+native+wasm-gc"
+supported_targets = "native"

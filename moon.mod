@@ -12,6 +12,6 @@ keywords = [ "agent", "tool-calling", "recovery", "probe", "unknown" ]
 
 description = "Agent tool-side UNKNOWN adjudication via probe three-state (not generic replay)"
 
-preferred_target = "js"
+preferred_target = "native"
 
 supported_targets = "+native+js+wasm-gc"
