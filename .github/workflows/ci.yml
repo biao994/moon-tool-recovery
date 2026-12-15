@@ -13,10 +13,12 @@ jobs:
         uses: moonbitlang/setup-moonbit@v1
       - name: Format check
         run: moon fmt --check
-      - name: Check / test core on js
+      - name: Check / test (js packages)
         run: |
-          moon check --target js -p biao994/moon-tool-recovery/moon_tool_recovery
-          moon test --target js -p biao994/moon-tool-recovery/moon_tool_recovery
+          moon check --target js
+          moon test --target js
+      - name: A/B table example
+        run: moon run --target js examples/ab_eval
 
   test-native:
     runs-on: ubuntu-latest

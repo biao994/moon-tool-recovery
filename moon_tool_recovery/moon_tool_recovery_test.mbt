@@ -222,3 +222,30 @@ test "C2 mid_tool: already appended so probe skips" {
     @moon_tool_recovery.ConfirmedDone,
   )
 }
+
+///|
+test "default eval tasks are 20 = C1-C4 x5" {
+  let tasks = @moon_tool_recovery.default_eval_tasks()
+  assert_eq(tasks.length(), 20)
+  assert_eq(tasks[0].id, "C1-1")
+  assert_eq(tasks[5].id, "C2-1")
+  assert_eq(tasks[10].id, "C3-1")
+  assert_eq(tasks[15].id, "C4-1")
+  assert_eq(tasks[19].id, "C4-5")
+}
+
+///|
+test "A/B preliminary: B duplicates 0; A duplicates on C3/C4 > 0" {
+  let tasks = @moon_tool_recovery.default_eval_tasks()
+  let a = @moon_tool_recovery.run_group_a(tasks)
+  let b = @moon_tool_recovery.run_group_b(tasks)
+  assert_eq(a.task_count, 20)
+  assert_eq(b.task_count, 20)
+  assert_eq(b.duplicate_side_effects, 0)
+  assert_eq(b.success, 20)
+  assert_true(a.duplicate_side_effects > 0)
+  // C3+C4 = 10 tasks; blind retry after append doubles each → at least 10 dups
+  assert_true(a.duplicate_side_effects >= 10)
+  assert_true(b.still_unknown * 100 / b.task_count <= 10)
+  assert_true(b.dispatch_count < a.dispatch_count)
+}

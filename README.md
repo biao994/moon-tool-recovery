@@ -11,8 +11,9 @@ Requires [MoonBit CLI](https://www.moonbitlang.com/download/).
 **Windows native:** install MSVC (“Desktop development with C++”), use *Developer PowerShell for VS*, or run `vcvars64.bat` in that shell.
 
 ```bash
-# Core state machine / probe (any backend)
-moon test --target js -p biao994/moon-tool-recovery/moon_tool_recovery
+# Core + A/B harness (js)
+moon test --target js
+moon run --target js examples/ab_eval
 
 # Real OS process tool + kill→probe (native)
 moon test --target native
@@ -21,8 +22,8 @@ moon run --target native examples/kill_resume
 
 | Package | Role |
 |---------|------|
-| `moon_tool_recovery/` | Journal + probe + reconcile (js/native) |
-| `native_tool/` | `@process` `side_effect_sleep` + kill mid-sleep (native only) |
+| `moon_tool_recovery/` | Journal + probe + reconcile + in-process A/B eval |
+| `native_tool/` | `@process` `side_effect_sleep` + cancel mid-sleep (native only) |
 
 ## Core idea
 
@@ -34,7 +35,16 @@ intent → DISPATCHED → DONE
 
 Probe runs **only** on `Unknown`. Happy path never probes.
 
-First tool: append-only side-effect log (`SIDE_EFFECT <intent_id>`), then sleep. Kill during sleep → probe sees the line → Skip. Blind retry double-writes.
+### A/B preliminary (20 tasks, in-process crash injection)
+
+Not OS `kill -9`. C1–C4 × 5 each. **A** = blind redispatch; **B** = probe.
+
+| group | success | duplicate_side_effects | dispatch_count | probe CD/CN/SU | human_queue |
+|---|---:|---:|---:|---|---:|
+| A blind | 5 | 15 | 35 | 5/0/15 (75%) | 0 |
+| B probe | 20 | 0 | 20 | 15/5/0 (0%) | 0 |
+
+Reproduce: `moon run --target js examples/ab_eval`
 
 ### How we manufacture UNKNOWN (native)
 
@@ -42,7 +52,7 @@ First tool: append-only side-effect log (`SIDE_EFFECT <intent_id>`), then sleep.
 2. Parent waits briefly, then `Process.cancel()`  
 3. Mark journal `Unknown`, `reconcile_log` → usually `ConfirmedDone` / `Skip`
 
-Note: on Windows, this package avoids linking `async/fs` together with `async/process` in one binary (toolchain load crash); file helpers go through the shell.
+Note: on Windows, avoid linking `async/fs` with `async/process` in one binary; file helpers go through the shell.
 
 ## Relation to nearby projects
 
@@ -56,8 +66,8 @@ Note: on Windows, this package avoids linking `async/fs` together with `async/pr
 
 ## Next
 
-- A/B 20-task table (`eval/`)
-- mooncakes.io publish + demo video
+- mooncakes.io publish + 30–60s demo video
+- optional durable journal on disk
 
 ## License
 
