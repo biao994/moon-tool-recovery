@@ -66,3 +66,19 @@ async test "side effect present then unreadable log goes human not retry" {
   assert_eq(outcome.decision, @recovery.HumanQueue)
   assert_eq(outcome.entry.status, @recovery.Unknown)
 }
+
+///|
+/// Seam: parent accessible + leaf absent → Missing → ConfirmedNotDone / Retry
+/// (never appended). Must not become HumanQueue or collapse to Text("").
+async test "never-written log under accessible parent -> Retry, not HumanQueue" {
+  let dir = @native_tool.make_temp_dir(prefix="mtr-missing-")
+  defer ignore(@native_tool.remove_dir(dir))
+  let log_path = @native_tool.join_path(dir, "never-written.log")
+  let entry = @recovery.record_intent("t-missing", "fp:t-missing")
+  let dispatched = @recovery.mark_dispatched(entry).unwrap()
+  let unknown = @recovery.mark_unknown(dispatched).unwrap()
+  let outcome = @native_tool.probe_after_unknown(unknown, log_path)
+  assert_eq(outcome.probe, @recovery.ConfirmedNotDone)
+  assert_eq(outcome.decision, @recovery.Retry)
+  assert_eq(outcome.entry.status, @recovery.Unknown)
+}
