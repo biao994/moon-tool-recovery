@@ -73,7 +73,8 @@ pub async fn read_text_file(path : String) -> ReadTextResult {
   let path_ps = path.replace_all(old="'", new="''")
   // Exit 3 only when parent exists/accessible and the leaf is absent.
   // Directory / unreadable / bad parent → non-0/3 → Unavailable (human, no redispatch).
-  let script = "$p = '\{path_ps}'; $parent = Split-Path -LiteralPath $p; if (-not (Test-Path -LiteralPath $parent)) { exit 4 }; if (-not (Test-Path -LiteralPath $p)) { exit 3 }; $item = Get-Item -LiteralPath $p; if ($item.PSIsContainer) { exit 5 }; Get-Content -Raw -LiteralPath $p; exit 0"
+  // Stop-on-error: never force exit 0 after a failed Get-Content (would look like empty log).
+  let script = "$ErrorActionPreference = 'Stop'; $p = '\{path_ps}'; try { $parent = Split-Path -LiteralPath $p } catch { exit 4 }; if ([string]::IsNullOrEmpty($parent) -or -not (Test-Path -LiteralPath $parent)) { exit 4 }; if (-not (Test-Path -LiteralPath $p)) { exit 3 }; try { $item = Get-Item -LiteralPath $p } catch { exit 6 }; if ($item.PSIsContainer) { exit 5 }; try { Get-Content -Raw -LiteralPath $p } catch { exit 6 }; exit 0"
   let result = @process.run(
     "powershell",
     ["-NoProfile", "-Command", script],
@@ -87,10 +88,30 @@ pub async fn read_text_file(path : String) -> ReadTextResult {
 #cfg(not(platform="windows"))
 pub async fn read_text_file(path : String) -> ReadTextResult {
   // Exit 3: parent dir accessible and file does not exist.
-  // Other non-zero: is-dir / unreadable / parent gone → Unavailable.
-  let script = "p='\{path}'; parent=$(dirname -- \"$p\"); if [ ! -d \"$parent\" ] || [ ! -x \"$parent\" ]; then exit 4; fi; if [ ! -e \"$p\" ]; then exit 3; fi; if [ -d \"$p\" ]; then exit 5; fi; if [ ! -r \"$p\" ]; then exit 6; fi; cat -- \"$p\"; exit 0"
+  // Other non-zero: is-dir / unreadable / parent gone / cat I/O error → Unavailable.
+  // Do not append `; exit 0` — that would mask mid-read failures as Text("").
+  let script = "p='\{path}'; parent=$(dirname -- \"$p\"); if [ -z \"$parent\" ] || [ ! -d \"$parent\" ] || [ ! -x \"$parent\" ]; then exit 4; fi; if [ ! -e \"$p\" ]; then exit 3; fi; if [ -d \"$p\" ]; then exit 5; fi; if [ ! -r \"$p\" ]; then exit 6; fi; cat -- \"$p\""
   let result = @process.run("sh", ["-c", script], stdout=Collect)
   classify_read_exit(result.exit_code, result.stdout_text())
+}
+
+///|
+/// Replace an existing file with an empty directory at the same path.
+/// Used by native tests to make the *same* Trace path unreadable without ACL hacks.
+#cfg(platform="windows")
+pub async fn replace_file_with_dir(path : String) -> Unit {
+  let path_ps = path.replace_all(old="'", new="''")
+  let _ = @process.run("powershell", [
+    "-NoProfile",
+    "-Command",
+    "Remove-Item -LiteralPath '\{path_ps}' -Force; New-Item -ItemType Directory -Path '\{path_ps}' | Out-Null",
+  ])
+}
+
+///|
+#cfg(not(platform="windows"))
+pub async fn replace_file_with_dir(path : String) -> Unit {
+  let _ = @process.run("sh", ["-c", "rm -f '\{path}' && mkdir '\{path}'"])
 }
 
 ///|

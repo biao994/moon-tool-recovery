@@ -49,18 +49,19 @@ async test "kill mid-sleep then probe skips; blind retry doubles" {
 }
 
 ///|
-/// Seam: side effect already written + Trace unreadable → StillUnknown / HumanQueue
-/// (not ConfirmedNotDone / Retry). Do not use "file missing" as the unread case.
+/// Seam: side effect already written on log_path, then that *same* path becomes
+/// unreadable (file replaced by a directory) → StillUnknown / HumanQueue.
+/// Do not use "file missing" as the unread case (that is ConfirmedNotDone).
 async test "side effect present then unreadable log goes human not retry" {
   let dir = @native_tool.make_temp_dir(prefix="mtr-unavail-")
   defer ignore(@native_tool.remove_dir(dir))
   let log_path = @native_tool.join_path(dir, "side.log")
   @native_tool.run_side_effect_sleep(log_path, "t-unavail", sleep_ms=200)
-  // Point probe at the temp dir itself: parent ok, path is a directory → Unavailable.
+  @native_tool.replace_file_with_dir(log_path)
   let entry = @recovery.record_intent("t-unavail", "fp:t-unavail")
   let dispatched = @recovery.mark_dispatched(entry).unwrap()
   let unknown = @recovery.mark_unknown(dispatched).unwrap()
-  let outcome = @native_tool.probe_after_unknown(unknown, dir)
+  let outcome = @native_tool.probe_after_unknown(unknown, log_path)
   assert_eq(outcome.probe, @recovery.StillUnknown)
   assert_eq(outcome.decision, @recovery.HumanQueue)
   assert_eq(outcome.entry.status, @recovery.Unknown)
