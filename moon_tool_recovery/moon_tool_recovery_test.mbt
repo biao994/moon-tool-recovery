@@ -171,6 +171,29 @@ test "C3 before_receipt: probe skips blind double-write" {
 }
 
 ///|
+test "C4 after_receipt: probe skips; status stays Done without redispatch" {
+  let crashed = @moon_tool_recovery.simulate_side_effect_sleep(
+    "c4",
+    "fp:c4",
+    "",
+    @moon_tool_recovery.AfterReceipt,
+  )
+  assert_eq(crashed.entry.status, @moon_tool_recovery.Unknown)
+  assert_true(crashed.receipt)
+  let recovered = @moon_tool_recovery.recover_once(
+    crashed.entry,
+    crashed.log_text,
+  )
+  assert_eq(recovered.decision, @moon_tool_recovery.Skip)
+  assert_eq(recovered.probe, Some(@moon_tool_recovery.ConfirmedDone))
+  assert_eq(recovered.entry.status, @moon_tool_recovery.Done)
+  assert_eq(
+    @moon_tool_recovery.probe_side_effect_log(recovered.log_text, "c4"),
+    @moon_tool_recovery.ConfirmedDone,
+  )
+}
+
+///|
 test "human queue receives still-unknown" {
   let entry = unknown_entry("hq")
   let outcome = @moon_tool_recovery.reconcile(

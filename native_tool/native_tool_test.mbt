@@ -5,7 +5,9 @@ async test "side_effect_sleep writes exactly one log line" {
   defer ignore(@native_tool.remove_dir(dir))
   let log_path = @native_tool.join_path(dir, "side.log")
   @native_tool.run_side_effect_sleep(log_path, "t-ok", sleep_ms=200)
-  let text = @native_tool.read_text_file(log_path)
+  guard @native_tool.read_text_file(log_path) is Text(text) else {
+    fail("expected Text after successful write")
+  }
   assert_eq(
     @recovery.probe_side_effect_log(text, "t-ok"),
     @recovery.ConfirmedDone,
@@ -27,7 +29,9 @@ async test "kill mid-sleep then probe skips; blind retry doubles" {
   assert_eq(outcome.decision, @recovery.Skip)
   assert_eq(outcome.probe, @recovery.ConfirmedDone)
   assert_eq(outcome.entry.status, @recovery.Done)
-  let after_recover = @native_tool.read_text_file(log_path)
+  guard @native_tool.read_text_file(log_path) is Text(after_recover) else {
+    fail("expected Text after recover")
+  }
   assert_eq(
     @recovery.probe_side_effect_log(after_recover, "t-kill"),
     @recovery.ConfirmedDone,
@@ -35,9 +39,29 @@ async test "kill mid-sleep then probe skips; blind retry doubles" {
 
   // Blind retry: dispatch again without probing → second side effect.
   @native_tool.run_side_effect_sleep(log_path, "t-kill", sleep_ms=100)
-  let after_blind = @native_tool.read_text_file(log_path)
+  guard @native_tool.read_text_file(log_path) is Text(after_blind) else {
+    fail("expected Text after blind retry")
+  }
   assert_eq(
     @recovery.probe_side_effect_log(after_blind, "t-kill"),
     @recovery.StillUnknown,
   )
+}
+
+///|
+/// Seam: side effect already written + Trace unreadable → StillUnknown / HumanQueue
+/// (not ConfirmedNotDone / Retry). Do not use "file missing" as the unread case.
+async test "side effect present then unreadable log goes human not retry" {
+  let dir = @native_tool.make_temp_dir(prefix="mtr-unavail-")
+  defer ignore(@native_tool.remove_dir(dir))
+  let log_path = @native_tool.join_path(dir, "side.log")
+  @native_tool.run_side_effect_sleep(log_path, "t-unavail", sleep_ms=200)
+  // Point probe at the temp dir itself: parent ok, path is a directory → Unavailable.
+  let entry = @recovery.record_intent("t-unavail", "fp:t-unavail")
+  let dispatched = @recovery.mark_dispatched(entry).unwrap()
+  let unknown = @recovery.mark_unknown(dispatched).unwrap()
+  let outcome = @native_tool.probe_after_unknown(unknown, dir)
+  assert_eq(outcome.probe, @recovery.StillUnknown)
+  assert_eq(outcome.decision, @recovery.HumanQueue)
+  assert_eq(outcome.entry.status, @recovery.Unknown)
 }

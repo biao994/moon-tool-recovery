@@ -45,32 +45,58 @@ fn side_effect_cmd(
 }
 
 ///|
+/// Three-state Trace read: success (incl. empty file), missing under an
+/// accessible parent, or environment/read failure. Do not collapse errors to "".
+#derive(Eq, Debug)
+pub(all) enum ReadTextResult {
+  Text(String)
+  Missing
+  Unavailable
+}
+
+///|
+/// Map shell exit codes from the read scripts below.
+/// 0 = content (may be empty); 3 = parent ok + file absent; else Unavailable.
+fn classify_read_exit(exit_code : Int32, stdout : String) -> ReadTextResult {
+  match exit_code {
+    0 => Text(stdout)
+    3 => Missing
+    _ => Unavailable
+  }
+}
+
+///|
 /// Read a UTF-8 text file via shell (avoids linking async/fs with process on Windows).
+/// Scripts must distinguish missing vs failure — `cat` exit 1 alone is ambiguous.
 #cfg(platform="windows")
-pub async fn read_text_file(path : String) -> String {
+pub async fn read_text_file(path : String) -> ReadTextResult {
   let path_ps = path.replace_all(old="'", new="''")
-  let script = "if (Test-Path -LiteralPath '\{path_ps}') { Get-Content -Raw -LiteralPath '\{path_ps}' } else { '' }"
+  // Exit 3 only when parent exists/accessible and the leaf is absent.
+  // Directory / unreadable / bad parent → non-0/3 → Unavailable (human, no redispatch).
+  let script = "$p = '\{path_ps}'; $parent = Split-Path -LiteralPath $p; if (-not (Test-Path -LiteralPath $parent)) { exit 4 }; if (-not (Test-Path -LiteralPath $p)) { exit 3 }; $item = Get-Item -LiteralPath $p; if ($item.PSIsContainer) { exit 5 }; Get-Content -Raw -LiteralPath $p; exit 0"
   let result = @process.run(
     "powershell",
     ["-NoProfile", "-Command", script],
     stdout=Collect,
   )
-  result.stdout_text().replace_all(old="\r\n", new="\n")
+  let text = result.stdout_text().replace_all(old="\r\n", new="\n")
+  classify_read_exit(result.exit_code, text)
 }
 
 ///|
 #cfg(not(platform="windows"))
-pub async fn read_text_file(path : String) -> String {
-  let result = @process.run(
-    "sh",
-    ["-c", "cat '\{path}' 2>/dev/null || true"],
-    stdout=Collect,
-  )
-  result.stdout_text()
+pub async fn read_text_file(path : String) -> ReadTextResult {
+  // Exit 3: parent dir accessible and file does not exist.
+  // Other non-zero: is-dir / unreadable / parent gone → Unavailable.
+  let script = "p='\{path}'; parent=$(dirname -- \"$p\"); if [ ! -d \"$parent\" ] || [ ! -x \"$parent\" ]; then exit 4; fi; if [ ! -e \"$p\" ]; then exit 3; fi; if [ -d \"$p\" ]; then exit 5; fi; if [ ! -r \"$p\" ]; then exit 6; fi; cat -- \"$p\"; exit 0"
+  let result = @process.run("sh", ["-c", script], stdout=Collect)
+  classify_read_exit(result.exit_code, result.stdout_text())
 }
 
 ///|
 /// Create a unique temp directory for one test/demo run.
+/// Known gap (backlog): shell mkdir failure is still swallowed; callers cannot
+/// tell Unavailable the way `read_text_file` can.
 #cfg(platform="windows")
 pub async fn make_temp_dir(prefix~ : String) -> String {
   let base = match @env.get_env_var("TEMP") {
@@ -140,6 +166,26 @@ pub async fn spawn_side_effect_sleep(
 }
 
 ///|
+/// After Unknown: read Trace with three-state I/O, then reconcile.
+/// Missing → ConfirmedNotDone (never appended under an accessible parent).
+/// Unavailable → StillUnknown → HumanQueue (do not redispatch).
+/// Text → reconcile_log as usual.
+///
+/// Missing/Unavailable deliberately call `reconcile` with an explicit probe,
+/// bypassing `reconcile_log`: empty-string probing must stay "ConfirmedNotDone"
+/// for in-process C2, but Trace *read failure* is not an empty log.
+pub async fn probe_after_unknown(
+  entry : @recovery.JournalEntry,
+  log_path : String,
+) -> @recovery.ReconcileOutcome {
+  match read_text_file(log_path) {
+    Text(text) => @recovery.reconcile_log(entry, text).unwrap()
+    Missing => @recovery.reconcile(entry, @recovery.ConfirmedNotDone).unwrap()
+    Unavailable => @recovery.reconcile(entry, @recovery.StillUnknown).unwrap()
+  }
+}
+
+///|
 /// Dispatch → kill during sleep → mark Unknown → probe reconcile.
 pub async fn kill_mid_sleep_and_recover(
   log_path : String,
@@ -156,6 +202,5 @@ pub async fn kill_mid_sleep_and_recover(
     let _ = child.wait()
   })
   let unknown = @recovery.mark_unknown(dispatched).unwrap()
-  let text = read_text_file(log_path)
-  @recovery.reconcile_log(unknown, text).unwrap()
+  probe_after_unknown(unknown, log_path)
 }

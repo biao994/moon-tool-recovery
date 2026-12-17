@@ -86,7 +86,11 @@ Notes: Group A “probe” column is a post-hoc measurement of the final log, no
 
 1. Spawn PowerShell/sh: append one side-effect log line, then sleep  
 2. Parent waits briefly, then `Process.cancel()`  
-3. Mark journal `Unknown`, `reconcile_log` → usually `ConfirmedDone` / `Skip`
+3. Mark journal `Unknown`, probe Trace → usually `ConfirmedDone` / `Skip`
+
+**Trace read failure ≠ 0 lines.** An I/O / environment failure becomes `StillUnknown` → `HumanQueue` (no redispatch). Only when the parent directory is accessible and the log file is missing do we treat that as never-appended (`ConfirmedNotDone` / Retry). In-process empty string still means ConfirmedNotDone (C2).
+
+Known limitation (backlog): an `intent_id` that is a proper prefix of another can make a half-written line look ambiguous.
 
 Note: on Windows, avoid linking `async/fs` with `async/process` in one binary; file helpers go through the shell.
 
