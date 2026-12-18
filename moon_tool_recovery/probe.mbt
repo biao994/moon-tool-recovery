@@ -5,8 +5,32 @@ pub fn side_effect_line(intent_id : String) -> String {
 }
 
 ///|
+/// True when `id` embeds a full or truncated `SIDE_EFFECT` marker (glued write).
+fn id_contains_glued_marker(id : StringView) -> Bool {
+  if id.contains("SIDE_EFFECT") {
+    return true
+  }
+  // Truncated second marker glued on: suffix is a prefix of SIDE_EFFECT, length >= 5.
+  let marker = "SIDE_EFFECT"
+  let mut n = 5
+  while n < marker.length() {
+    let prefix = marker[:n].to_owned()
+    if id.has_suffix(prefix) {
+      return true
+    }
+    n = n + 1
+  }
+  false
+}
+
+///|
+fn id_has_space_or_tab(id : StringView) -> Bool {
+  id.contains(" ") || id.contains("\t")
+}
+
+///|
 /// Parse a terminated `SIDE_EFFECT <intent_id>` line.
-/// Empty remainder, or residue glued to the next record, fails.
+/// Empty remainder, spaces/tabs in the id, or residue glued to the next record, fails.
 fn parse_side_effect_id(line : StringView) -> String? {
   let line = match line.strip_suffix("\r") {
     Some(stripped) => stripped
@@ -14,8 +38,9 @@ fn parse_side_effect_id(line : StringView) -> String? {
   }
   match line.strip_prefix("SIDE_EFFECT ") {
     Some(id) =>
-      // Empty remainder, or residue glued to the next `SIDE_EFFECT ` record.
-      if id.is_empty() || id.contains("SIDE_EFFECT ") {
+      if id.is_empty() ||
+        id_has_space_or_tab(id) ||
+        id_contains_glued_marker(id) {
         None
       } else {
         Some(id.to_owned())

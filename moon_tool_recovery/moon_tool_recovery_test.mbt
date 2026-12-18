@@ -154,6 +154,26 @@ test "probe: glued truncated residue and next record is still unknown" {
 }
 
 ///|
+test "probe: glued truncated marker without trailing space is still unknown" {
+  assert_eq(
+    @moon_tool_recovery.probe_side_effect_log("SIDE_EFFECT 1SIDE_EFFECT\n", "1"),
+    @moon_tool_recovery.StillUnknown,
+  )
+  assert_eq(
+    @moon_tool_recovery.probe_side_effect_log("SIDE_EFFECT 1SIDE_EFFEC\n", "1"),
+    @moon_tool_recovery.StillUnknown,
+  )
+}
+
+///|
+test "probe: trailing space on id is still unknown not confirmed not done" {
+  assert_eq(
+    @moon_tool_recovery.probe_side_effect_log("SIDE_EFFECT a \n", "a"),
+    @moon_tool_recovery.StillUnknown,
+  )
+}
+
+///|
 test "reconcile: confirmed done -> skip and mark done" {
   let entry = unknown_entry("r1")
   let outcome = @moon_tool_recovery.reconcile(

@@ -1,6 +1,8 @@
 ///|
 fn intent_id_is_valid(intent_id : String) -> Bool {
-  if intent_id.is_empty() || intent_id.contains("SIDE_EFFECT ") {
+  if intent_id.is_empty() ||
+    id_has_space_or_tab(intent_id[:]) ||
+    id_contains_glued_marker(intent_id[:]) {
     return false
   }
   for c in intent_id {
@@ -13,11 +15,11 @@ fn intent_id_is_valid(intent_id : String) -> Bool {
 
 ///|
 /// Record an intent before dispatch. Happy path starts here.
-/// Empty ids, control characters, and ids containing `SIDE_EFFECT ` are rejected.
+/// Empty ids, whitespace, control characters, and ids embedding `SIDE_EFFECT` are rejected.
 pub fn record_intent(intent_id : String, fingerprint : String) -> JournalEntry {
   if !intent_id_is_valid(intent_id) {
     abort(
-      "intent_id must be non-empty, contain no control characters, and must not contain 'SIDE_EFFECT '",
+      "intent_id must be non-empty, contain no whitespace or control characters, and must not embed 'SIDE_EFFECT'",
     )
   }
   { intent_id, status: Recorded, fingerprint, }
