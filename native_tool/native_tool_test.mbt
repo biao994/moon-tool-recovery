@@ -8,6 +8,7 @@ async test "side_effect_sleep writes exactly one log line" {
   guard @native_tool.read_text_file(log_path) is Text(text) else {
     fail("expected Text after successful write")
   }
+  assert_eq(text, "SIDE_EFFECT t-ok\n")
   assert_eq(
     @recovery.probe_side_effect_log(text, "t-ok"),
     @recovery.ConfirmedDone,
@@ -65,6 +66,21 @@ async test "side effect present then unreadable log goes human not retry" {
   assert_eq(outcome.probe, @recovery.StillUnknown)
   assert_eq(outcome.decision, @recovery.HumanQueue)
   assert_eq(outcome.entry.status, @recovery.Unknown)
+}
+
+///|
+/// Seam: truncated residue on disk must not be completed or glued to a new line.
+async test "append refuses truncated log already on disk" {
+  let dir = @native_tool.make_temp_dir(prefix="mtr-trunc-")
+  defer ignore(@native_tool.remove_dir(dir))
+  let log_path = @native_tool.join_path(dir, "side.log")
+  @native_tool.write_text_raw(log_path, "SIDE_EFFECT 12")
+  @native_tool.run_side_effect_sleep(log_path, "1", sleep_ms=50)
+  guard @native_tool.read_text_file(log_path) is Text(text) else {
+    fail("expected Text after refused append")
+  }
+  assert_eq(text, "SIDE_EFFECT 12")
+  assert_eq(@recovery.probe_side_effect_log(text, "1"), @recovery.StillUnknown)
 }
 
 ///|

@@ -62,10 +62,88 @@ test "probe: half-written line -> still unknown" {
 }
 
 ///|
-test "probe: unrelated lines do not count" {
-  let log = "SIDE_EFFECT other\nnoise\n"
+test "probe: other intents' complete lines do not count" {
+  let log = "SIDE_EFFECT other\n"
   let result = @moon_tool_recovery.probe_side_effect_log(log, "intent-a")
   assert_eq(result, @moon_tool_recovery.ConfirmedNotDone)
+}
+
+///|
+test "probe: terminated unparseable line is still unknown" {
+  let log = "SIDE_EFFECT other\nnoise\n"
+  let result = @moon_tool_recovery.probe_side_effect_log(log, "intent-a")
+  assert_eq(result, @moon_tool_recovery.StillUnknown)
+}
+
+///|
+/// Rejection counterexample: intent 12 truncated to a complete-looking
+/// `SIDE_EFFECT 1` without newline must not count as done for intent 1.
+test "probe: truncated SIDE_EFFECT 12 as SIDE_EFFECT 1 is still unknown for 1" {
+  let log = "SIDE_EFFECT 1"
+  let result = @moon_tool_recovery.probe_side_effect_log(log, "1")
+  assert_eq(result, @moon_tool_recovery.StillUnknown)
+}
+
+///|
+/// Shared log: a complete line for id 1 is not a half-write of id 12.
+test "probe: complete SIDE_EFFECT 1 does not block intent 12" {
+  let log = "SIDE_EFFECT 1\n"
+  let result = @moon_tool_recovery.probe_side_effect_log(log, "12")
+  assert_eq(result, @moon_tool_recovery.ConfirmedNotDone)
+}
+
+///|
+test "probe: complete SIDE_EFFECT 12 does not count as intent 1" {
+  let log = "SIDE_EFFECT 12\n"
+  let result = @moon_tool_recovery.probe_side_effect_log(log, "1")
+  assert_eq(result, @moon_tool_recovery.ConfirmedNotDone)
+}
+
+///|
+test "probe: CRLF-terminated complete line is confirmed done" {
+  let log = "SIDE_EFFECT intent-a\r\n"
+  let result = @moon_tool_recovery.probe_side_effect_log(log, "intent-a")
+  assert_eq(result, @moon_tool_recovery.ConfirmedDone)
+}
+
+///|
+test "count: truncated complete-looking line is not a complete match" {
+  assert_eq(
+    @moon_tool_recovery.count_side_effect_lines("SIDE_EFFECT 1", "1"),
+    0,
+  )
+}
+
+///|
+test "count: CRLF complete line counts once" {
+  assert_eq(
+    @moon_tool_recovery.count_side_effect_lines(
+      "SIDE_EFFECT intent-a\r\n", "intent-a",
+    ),
+    1,
+  )
+}
+
+///|
+/// Residual risk: a truncated `SIDE_EFFECT 12` completed with a newline is
+/// indistinguishable from a real complete record for intent 1.
+test "probe: truncated residue completed with newline looks done for 1" {
+  let log = "SIDE_EFFECT 1\n"
+  let result = @moon_tool_recovery.probe_side_effect_log(log, "1")
+  assert_eq(result, @moon_tool_recovery.ConfirmedDone)
+}
+
+///|
+test "probe: glued truncated residue and next record is still unknown" {
+  let log = "SIDE_EFFECT 1SIDE_EFFECT 2\n"
+  assert_eq(
+    @moon_tool_recovery.probe_side_effect_log(log, "1"),
+    @moon_tool_recovery.StillUnknown,
+  )
+  assert_eq(
+    @moon_tool_recovery.probe_side_effect_log(log, "2"),
+    @moon_tool_recovery.StillUnknown,
+  )
 }
 
 ///|
@@ -137,6 +215,17 @@ test "append_side_effect is non-idempotent" {
   )
   assert_eq(
     @moon_tool_recovery.probe_side_effect_log(twice, "x"),
+    @moon_tool_recovery.StillUnknown,
+  )
+}
+
+///|
+test "append_side_effect refuses truncated log instead of completing it" {
+  let truncated = "SIDE_EFFECT 1"
+  let after = @moon_tool_recovery.append_side_effect(truncated, "2")
+  assert_eq(after, truncated)
+  assert_eq(
+    @moon_tool_recovery.probe_side_effect_log(after, "1"),
     @moon_tool_recovery.StillUnknown,
   )
 }
@@ -227,6 +316,33 @@ test "C1 after_intent: recover redispatches without probe" {
     @moon_tool_recovery.probe_side_effect_log(recovered.log_text, "c1"),
     @moon_tool_recovery.ConfirmedDone,
   )
+}
+
+///|
+test "recover_once: truncated log goes HumanQueue, not Skip or Retry" {
+  let entry = unknown_entry("1")
+  let recovered = @moon_tool_recovery.recover_once(entry, "SIDE_EFFECT 1")
+  assert_eq(recovered.decision, @moon_tool_recovery.HumanQueue)
+  assert_eq(recovered.probe, Some(@moon_tool_recovery.StillUnknown))
+  assert_eq(recovered.log_text, "SIDE_EFFECT 1")
+  assert_eq(recovered.entry.status, @moon_tool_recovery.Unknown)
+}
+
+///|
+test "C1 recover on truncated log goes HumanQueue instead of redispatch" {
+  let crashed = @moon_tool_recovery.simulate_side_effect_sleep(
+    "c1",
+    "fp:c1",
+    "",
+    @moon_tool_recovery.AfterIntent,
+  )
+  let recovered = @moon_tool_recovery.recover_once(
+    crashed.entry,
+    "SIDE_EFFECT 1",
+  )
+  assert_eq(recovered.decision, @moon_tool_recovery.HumanQueue)
+  assert_eq(recovered.log_text, "SIDE_EFFECT 1")
+  assert_eq(recovered.entry.status, @moon_tool_recovery.Recorded)
 }
 
 ///|

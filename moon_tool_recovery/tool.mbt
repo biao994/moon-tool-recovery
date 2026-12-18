@@ -13,12 +13,13 @@ pub(all) enum CrashPoint {
 /// Append one non-idempotent side-effect line (the sleep tool's effect).
 /// Running twice yields two lines — that is intentional.
 pub fn append_side_effect(log_text : String, intent_id : String) -> String {
-  let line = side_effect_line(intent_id)
-  if log_text.is_empty() || log_text.has_suffix("\n") {
-    log_text + line + "\n"
-  } else {
-    log_text + "\n" + line + "\n"
+  // Truncated residue must stay truncated: completing it would revive the
+  // `SIDE_EFFECT 12` → `SIDE_EFFECT 1` false ConfirmedDone.
+  if side_effect_log_is_truncated(log_text) {
+    return log_text
   }
+  let line = side_effect_line(intent_id)
+  log_text + line + "\n"
 }
 
 ///|
@@ -107,12 +108,17 @@ pub(all) struct RecoverOnceResult {
 /// Recovery path:
 /// - Recorded (C1, crash before dispatch) → redispatch without probe
 /// - Unknown → probe then Skip / Retry / HumanQueue
+/// Truncated residue is HumanQueue (no redispatch onto a fragment).
 pub fn recover_once(
   entry : JournalEntry,
   log_text : String,
 ) -> RecoverOnceResult {
   match entry.status {
     Recorded => {
+      // C1 skips probe, but must not redispatch onto a truncated residue.
+      if side_effect_log_is_truncated(log_text) {
+        return { entry, decision: HumanQueue, probe: None, log_text, }
+      }
       let again = simulate_side_effect_sleep(
         entry.intent_id,
         entry.fingerprint,

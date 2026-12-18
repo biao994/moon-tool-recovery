@@ -1,6 +1,23 @@
 ///|
+fn intent_id_is_valid(intent_id : String) -> Bool {
+  if intent_id.is_empty() {
+    return false
+  }
+  for c in intent_id {
+    if c.is_control() {
+      return false
+    }
+  }
+  true
+}
+
+///|
 /// Record an intent before dispatch. Happy path starts here.
+/// Empty ids and control characters are rejected so they cannot split log lines.
 pub fn record_intent(intent_id : String, fingerprint : String) -> JournalEntry {
+  if !intent_id_is_valid(intent_id) {
+    abort("intent_id must be non-empty and contain no control characters")
+  }
   { intent_id, status: Recorded, fingerprint, }
 }
 

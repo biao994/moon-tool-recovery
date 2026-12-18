@@ -52,7 +52,7 @@ let outcome = @moon_tool_recovery.reconcile_log(unknown, log).unwrap()
 // outcome.probe is ConfirmedDone | ConfirmedNotDone | StillUnknown
 ```
 
-Probe runs only on `Unknown`. Happy path never probes.
+Probe runs only on `Unknown`. Happy path never probes. C1 (`Recorded`) still skips probe and redispatches, unless the log is a truncated residue — then recovery goes `HumanQueue` and does not append.
 
 ## Core idea
 
@@ -68,7 +68,7 @@ Crash points are injected in-process (not OS `kill -9`). C1–C4 × 5 each. **A*
 
 | Crash | Meaning |
 |-------|---------|
-| C1 | After intent, before dispatch |
+| C1 | After intent, before dispatch (redispatch without probe, unless the log is truncated residue) |
 | C2 | Dispatched, **before** side-effect append |
 | C3 | Side effect done, receipt not written |
 | C4 | Receipt seen, status not persisted |
@@ -90,9 +90,11 @@ Notes: Group A “probe” column is a post-hoc measurement of the final log, no
 
 **Trace read failure ≠ 0 lines.** An I/O / environment failure becomes `StillUnknown` → `HumanQueue` (no redispatch). Only when the parent directory is accessible and the log file is missing do we treat that as never-appended (`ConfirmedNotDone` / Retry). In-process empty string still means ConfirmedNotDone (C2).
 
-Known limitation (backlog): an `intent_id` that is a proper prefix of another can make a half-written line look ambiguous.
+**Complete records vs truncated writes.** A complete side-effect record is a newline-terminated `SIDE_EFFECT <intent_id>` line. If the log is non-empty and does not end with a newline, the last write is treated as truncated → `StillUnknown` (never `ConfirmedDone` / `ConfirmedNotDone`). Terminated lines are parsed strictly: the same id is counted, a different id is ignored, and a line that is not `SIDE_EFFECT <id>` is `StillUnknown`. Append refuses to continue a truncated log (it does not insert a newline to “repair” the residue). CRLF is normalized before these checks.
 
-Note: on Windows, avoid linking `async/fs` with `async/process` in one binary; file helpers go through the shell.
+Residual risk: if truncated bytes are later completed with a newline, they can become indistinguishable from another intent’s complete record (for example a fabricated `SIDE_EFFECT 1\n`). The current line format cannot detect that; length prefixes / checksums are a later hardening, not this slice.
+
+Note: on Windows, avoid linking `async/fs` with `async/process` in one binary; file helpers go through the shell. `powershell -Command` appends one CRLF to captured stdout; the reader strips that sentinel so a truncated file is not mistaken for a newline-terminated record.
 
 ## Relation to nearby projects
 

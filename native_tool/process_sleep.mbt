@@ -11,6 +11,32 @@ pub fn join_path(dir : String, name : String) -> String {
 }
 
 ///|
+#cfg(not(platform="windows"))
+fn posix_single_quote(s : String) -> String {
+  "'" + s.replace_all(old="'", new="'\\''") + "'"
+}
+
+///|
+/// Write exact text with no extra newline. Used to seed truncated residues.
+#cfg(platform="windows")
+pub async fn write_text_raw(path : String, text : String) -> Unit {
+  let path_ps = path.replace_all(old="'", new="''")
+  let text_ps = text.replace_all(old="'", new="''")
+  let _ = @process.run("powershell", [
+    "-NoProfile",
+    "-Command",
+    "Set-Content -LiteralPath '\{path_ps}' -Value '\{text_ps}' -NoNewline",
+  ])
+}
+
+///|
+#cfg(not(platform="windows"))
+pub async fn write_text_raw(path : String, text : String) -> Unit {
+  let script = "printf '%s' \{posix_single_quote(text)} > \{posix_single_quote(path)}"
+  let _ = @process.run("sh", ["-c", script])
+}
+
+///|
 /// Build the OS command that appends one SIDE_EFFECT line, then sleeps.
 #cfg(platform="windows")
 fn side_effect_cmd(
@@ -40,7 +66,7 @@ fn side_effect_cmd(
   } else {
     "sleep \{secs}.\{rem}"
   }
-  let script = "printf '%s\\n' '\{line}' >> '\{log_path}'; \{sleep_expr}"
+  let script = "printf '%s\\n' \{posix_single_quote(line)} >> \{posix_single_quote(log_path)}; \{sleep_expr}"
   ("sh", ["-c", script])
 }
 
@@ -80,7 +106,17 @@ pub async fn read_text_file(path : String) -> ReadTextResult {
     ["-NoProfile", "-Command", script],
     stdout=Collect,
   )
-  let text = result.stdout_text().replace_all(old="\r\n", new="\n")
+  // `powershell -Command` appends one CRLF to stdout. Strip that sentinel so a
+  // truncated file without newline is not mistaken for a complete record.
+  let raw = result.stdout_text()
+  let without_ps_nl = if raw.has_suffix("\r\n") {
+    raw[:raw.length() - 2].to_owned()
+  } else if raw.has_suffix("\n") {
+    raw[:raw.length() - 1].to_owned()
+  } else {
+    raw
+  }
+  let text = without_ps_nl.replace_all(old="\r\n", new="\n")
   classify_read_exit(result.exit_code, text)
 }
 
@@ -90,7 +126,7 @@ pub async fn read_text_file(path : String) -> ReadTextResult {
   // Exit 3: parent dir accessible and file does not exist.
   // Other non-zero: is-dir / unreadable / parent gone / cat I/O error → Unavailable.
   // Do not append `; exit 0` — that would mask mid-read failures as Text("").
-  let script = "p='\{path}'; parent=$(dirname -- \"$p\"); if [ -z \"$parent\" ] || [ ! -d \"$parent\" ] || [ ! -x \"$parent\" ]; then exit 4; fi; if [ ! -e \"$p\" ]; then exit 3; fi; if [ -d \"$p\" ]; then exit 5; fi; if [ ! -r \"$p\" ]; then exit 6; fi; cat -- \"$p\""
+  let script = "p=\{posix_single_quote(path)}; parent=$(dirname -- \"$p\"); if [ -z \"$parent\" ] || [ ! -d \"$parent\" ] || [ ! -x \"$parent\" ]; then exit 4; fi; if [ ! -e \"$p\" ]; then exit 3; fi; if [ -d \"$p\" ]; then exit 5; fi; if [ ! -r \"$p\" ]; then exit 6; fi; cat -- \"$p\""
   let result = @process.run("sh", ["-c", script], stdout=Collect)
   classify_read_exit(result.exit_code, result.stdout_text())
 }
@@ -111,7 +147,8 @@ pub async fn replace_file_with_dir(path : String) -> Unit {
 ///|
 #cfg(not(platform="windows"))
 pub async fn replace_file_with_dir(path : String) -> Unit {
-  let _ = @process.run("sh", ["-c", "rm -f '\{path}' && mkdir '\{path}'"])
+  let q = posix_single_quote(path)
+  let _ = @process.run("sh", ["-c", "rm -f \{q} && mkdir \{q}"])
 }
 
 ///|
@@ -142,7 +179,7 @@ pub async fn make_temp_dir(prefix~ : String) -> String {
     None => "/tmp"
   }
   let dir = "\{base}/\{prefix}\{@env.now()}"
-  let _ = @process.run("sh", ["-c", "mkdir -p '\{dir}'"])
+  let _ = @process.run("sh", ["-c", "mkdir -p \{posix_single_quote(dir)}"])
   dir
 }
 
@@ -160,29 +197,72 @@ pub async fn remove_dir(path : String) -> Unit {
 ///|
 #cfg(not(platform="windows"))
 pub async fn remove_dir(path : String) -> Unit {
-  let _ = @process.run("sh", ["-c", "rm -rf '\{path}'"])
+  let _ = @process.run("sh", ["-c", "rm -rf \{posix_single_quote(path)}"])
+}
+
+///|
+/// True when the on-disk log is a truncated residue or unreadable.
+/// Missing / empty / newline-terminated files may be appended.
+async fn log_blocks_append(log_path : String) -> Bool {
+  match read_text_file(log_path) {
+    Missing => false
+    Unavailable => true
+    Text(text) => @recovery.side_effect_log_is_truncated(text)
+  }
+}
+
+///|
+#cfg(platform="windows")
+fn sleep_only_cmd(sleep_ms : Int32) -> (String, Array[String]) {
+  (
+    "powershell",
+    ["-NoProfile", "-Command", "Start-Sleep -Milliseconds \{sleep_ms}"],
+  )
+}
+
+///|
+#cfg(not(platform="windows"))
+fn sleep_only_cmd(sleep_ms : Int32) -> (String, Array[String]) {
+  let secs = sleep_ms / 1000
+  let rem = sleep_ms % 1000
+  let sleep_expr = if rem == 0 {
+    "sleep \{secs}"
+  } else {
+    "sleep \{secs}.\{rem}"
+  }
+  ("sh", ["-c", sleep_expr])
 }
 
 ///|
 /// Run append-then-sleep to completion (happy path tool body).
+/// Refuses to write when the log is a truncated residue (does not complete it).
 pub async fn run_side_effect_sleep(
   log_path : String,
   intent_id : String,
   sleep_ms~ : Int32,
 ) -> Unit {
-  let (program, args) = side_effect_cmd(log_path, intent_id, sleep_ms)
+  let (program, args) = if log_blocks_append(log_path) {
+    sleep_only_cmd(sleep_ms)
+  } else {
+    side_effect_cmd(log_path, intent_id, sleep_ms)
+  }
   let _ = @process.run(program, args)
 }
 
 ///|
 /// Spawn append-then-sleep in a task group (caller may cancel mid-sleep).
+/// Truncated residue: sleep only, do not append.
 pub async fn spawn_side_effect_sleep(
   group : @async.TaskGroup,
   log_path : String,
   intent_id : String,
   sleep_ms~ : Int32,
 ) -> @process.Process {
-  let (program, args) = side_effect_cmd(log_path, intent_id, sleep_ms)
+  let (program, args) = if log_blocks_append(log_path) {
+    sleep_only_cmd(sleep_ms)
+  } else {
+    side_effect_cmd(log_path, intent_id, sleep_ms)
+  }
   @process.spawn(group, program, args)
 }
 
