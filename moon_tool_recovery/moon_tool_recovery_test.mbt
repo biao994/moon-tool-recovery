@@ -107,6 +107,13 @@ test "probe: CRLF-terminated complete line is confirmed done" {
 }
 
 ///|
+test "probe: blank lines do not hide a complete record" {
+  let log = "SIDE_EFFECT intent-a\n\n"
+  let result = @moon_tool_recovery.probe_side_effect_log(log, "intent-a")
+  assert_eq(result, @moon_tool_recovery.ConfirmedDone)
+}
+
+///|
 test "count: truncated complete-looking line is not a complete match" {
   assert_eq(
     @moon_tool_recovery.count_side_effect_lines("SIDE_EFFECT 1", "1"),
@@ -228,6 +235,30 @@ test "append_side_effect refuses truncated log instead of completing it" {
     @moon_tool_recovery.probe_side_effect_log(after, "1"),
     @moon_tool_recovery.StillUnknown,
   )
+}
+
+///|
+test "simulate on truncated log does not mark Done or claim a receipt" {
+  let truncated = "SIDE_EFFECT 1"
+  let result = @moon_tool_recovery.simulate_side_effect_sleep(
+    "2",
+    "fp:2",
+    truncated,
+    @moon_tool_recovery.None,
+  )
+  assert_eq(result.log_text, truncated)
+  assert_eq(result.entry.status, @moon_tool_recovery.Unknown)
+  assert_false(result.receipt)
+}
+
+///|
+test "blind_retry_once on truncated log stays Unknown" {
+  let entry = unknown_entry("2")
+  let truncated = "SIDE_EFFECT 1"
+  let result = @moon_tool_recovery.blind_retry_once(entry, truncated)
+  assert_eq(result.log_text, truncated)
+  assert_eq(result.entry.status, @moon_tool_recovery.Unknown)
+  assert_false(result.receipt)
 }
 
 ///|

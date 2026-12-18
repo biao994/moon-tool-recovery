@@ -54,6 +54,14 @@ fn scan_complete_side_effect_matches(
   let body = log_text[:log_text.length() - 1].to_owned()
   let mut matches = 0
   for line in body.split("\n") {
+    // Blank lines carry no record; skip them instead of treating the log as dirty.
+    let without_cr = match line.strip_suffix("\r") {
+      Some(stripped) => stripped
+      None => line
+    }
+    if without_cr.is_empty() {
+      continue
+    }
     match parse_side_effect_id(line) {
       Some(id) => if id == intent_id { matches = matches + 1 }
       None => return None
@@ -70,7 +78,8 @@ fn scan_complete_side_effect_matches(
 /// - 0 complete lines for intent → ConfirmedNotDone
 /// - 1 complete line → ConfirmedDone
 /// - 2+ complete lines → StillUnknown (ambiguity / double write)
-/// - terminated line that is not `SIDE_EFFECT <id>` → StillUnknown
+/// - blank lines are ignored
+/// - terminated non-blank line that is not `SIDE_EFFECT <id>` → StillUnknown
 pub fn probe_side_effect_log(
   log_text : String,
   intent_id : String,

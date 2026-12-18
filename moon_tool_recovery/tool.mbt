@@ -59,18 +59,34 @@ pub fn simulate_side_effect_sleep(
     }
     AfterReceipt => {
       let dispatched = mark_dispatched(recorded).unwrap()
+      let refused = side_effect_log_is_truncated(log_text)
       let log2 = append_side_effect(log_text, intent_id)
       // Receipt observed by runtime but status not persisted yet → Unknown.
+      // Truncated residue: append refused, so there is no new receipt.
       {
         entry: mark_unknown(dispatched).unwrap(),
         log_text: log2,
-        receipt: true,
+        receipt: !refused,
       }
     }
     None => {
       let dispatched = mark_dispatched(recorded).unwrap()
+      let refused = side_effect_log_is_truncated(log_text)
       let log2 = append_side_effect(log_text, intent_id)
-      { entry: mark_done(dispatched).unwrap(), log_text: log2, receipt: true, }
+      if refused {
+        // Append refused: do not claim Done / receipt for a write that never landed.
+        {
+          entry: mark_unknown(dispatched).unwrap(),
+          log_text: log2,
+          receipt: false,
+        }
+      } else {
+        {
+          entry: mark_done(dispatched).unwrap(),
+          log_text: log2,
+          receipt: true,
+        }
+      }
     }
   }
 }
