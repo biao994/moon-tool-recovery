@@ -10,9 +10,10 @@ See also [docs/adr/0001-probe-vs-workflow.md](docs/adr/0001-probe-vs-workflow.md
 
 Requires [MoonBit CLI](https://www.moonbitlang.com/download/).
 
+Published on mooncakes.io: [`biao994/moon-tool-recovery`](https://mooncakes.io/docs/biao994/moon-tool-recovery).
+
 ```bash
-# After publish (planned):
-# moon add biao994/moon-tool-recovery
+moon add biao994/moon-tool-recovery
 
 # From a clone of this repo:
 moon check --target js
@@ -194,7 +195,6 @@ This slice does **not** add length prefixes, checksums, fingerprint matching, an
 
 ## Roadmap
 
-- Publish to mooncakes.io
 - Optional durable journal on disk
 - Short kill→resume demo recording
 
