@@ -1,46 +1,32 @@
 # moon-tool-recovery
 
-Tool-side UNKNOWN adjudication for Agents: when a tool was dispatched but the receipt is missing, probe the observable side effect first, then Skip / Retry / HumanQueue — instead of blind retry.
+English | [简体中文](https://github.com/biao994/moon-tool-recovery/blob/master/README.zh-CN.md)
 
-> Not generic durable execution. Journal is a minimal carrier (`intent_id` + status + side-effect fingerprint). For step replay use [`moonbitlang/workflow`](https://mooncakes.io/docs/moonbitlang/workflow). This library is an optional probe layer above it.
+An Agent may call a tool, the tool may already have written its side effect, and the receipt may never come back. Blind retry can write twice. Giving up can skip work that never happened. This library records that uncertainty as `UNKNOWN`, looks at an observable side-effect log, then chooses `Skip`, `Retry`, or `HumanQueue`.
 
-See also [docs/adr/0001-probe-vs-workflow.md](docs/adr/0001-probe-vs-workflow.md).
+The caller must be able to observe that side effect. The demo contract is one complete log line: `SIDE_EFFECT <intent_id>` plus a newline. If the tool leaves no queryable trace, the probe can only return `StillUnknown`, and the decision is `HumanQueue`.
 
-## Install / build
+This is not generic durable execution. The journal only keeps `intent_id`, status, and a side-effect fingerprint. For step replay across a workflow, use [`moonbitlang/workflow`](https://mooncakes.io/docs/moonbitlang/workflow). This library is an optional probe layer above that. See also [docs/adr/0001-probe-vs-workflow.md](docs/adr/0001-probe-vs-workflow.md).
 
-Requires [MoonBit CLI](https://www.moonbitlang.com/download/).
+## Use in a project
 
-Published on mooncakes.io: [`biao994/moon-tool-recovery`](https://mooncakes.io/docs/biao994/moon-tool-recovery).
+Requires the [MoonBit CLI](https://www.moonbitlang.com/download/). Published on mooncakes.io: [`biao994/moon-tool-recovery`](https://mooncakes.io/docs/biao994/moon-tool-recovery).
+
+1. Add the module:
 
 ```bash
 moon add biao994/moon-tool-recovery
-
-# From a clone of this repo:
-moon check --target js
-moon build --target js
-moon test --target js
 ```
 
-CI (GitHub Actions) runs **fmt → check → build → test** on js, and **check → build → test** on native (`libssl-dev` on Ubuntu). Native `moon check` is `continue-on-error` because that step once failed immediately on runners; build and test are required.
+2. Import the core package in the calling package's `moon.pkg`. Keep any imports you already have. With no custom alias, the default alias is the last path segment, `moon_tool_recovery`:
 
-**Windows native:** install MSVC (“Desktop development with C++”), use *Developer PowerShell for VS*, or run `vcvars64.bat` in that shell.
-
-```bash
-# Core + A/B harness (js)
-moon test --target js
-moon run --target js examples/ab_eval
-
-# Real OS process tool + kill→probe (native)
-moon test --target native
-moon run --target native examples/kill_resume
+```moonbit
+import {
+  "biao994/moon-tool-recovery/moon_tool_recovery",
+}
 ```
 
-| Package | Role |
-|---------|------|
-| `moon_tool_recovery/` | Journal + probe + reconcile + in-process A/B eval |
-| `native_tool/` | `@process` `side_effect_sleep` + cancel mid-sleep (native only) |
-
-## Minimal API example
+3. Call the API. Happy path: record intent, mark dispatched, mark done after a clear receipt. Probe runs only after the dispatch is marked `Unknown`:
 
 ```moonbit
 // Record → dispatch → (timeout) mark Unknown → probe log → decide
@@ -53,19 +39,27 @@ let outcome = @moon_tool_recovery.reconcile_log(unknown, log).unwrap()
 // outcome.probe is ConfirmedDone | ConfirmedNotDone | StillUnknown
 ```
 
-Probe runs only on `Unknown`. Happy path never probes. C1 (`Recorded`) still skips probe and redispatches, unless the log is a truncated residue — then recovery goes `HumanQueue` and does not append (`probe=None`, because C1 never probes).
+`native_tool` is optional. Import `"biao994/moon-tool-recovery/native_tool"` only when you need the real process helpers, and build with `--target native`.
 
-## Core idea
+The in-repo examples use the alias `@recovery`. That is local to those packages. The snippet above matches the default alias used in this README.
 
+## Try the demos
+
+Clone the repository first. These commands run from the repo root.
+
+```bash
+# In-process A/B table (js)
+moon run --target js examples/ab_eval
+
+# Real OS process: spawn, cancel mid-sleep, probe (native)
+moon run --target native examples/kill_resume
 ```
-intent → DISPATCHED → DONE
-                   ↘ UNKNOWN → probe → CONFIRMED_DONE | CONFIRMED_NOT_DONE | STILL_UNKNOWN
-                                        Skip             Retry                HumanQueue
-```
 
-### A/B preliminary (20 tasks, in-process crash injection)
+The native demo needs a C toolchain. On Windows, install MSVC (“Desktop development with C++”) and use *Developer PowerShell for VS*, or run `vcvars64.bat`. On Linux, native builds that use `async/process` also need OpenSSL development files (`libssl-dev` on Ubuntu). More detail is in [Develop this module](#develop-this-module).
 
-Crash points are injected in-process (not OS `kill -9`). C1–C4 × 5 each. **A** = blind redispatch; **B** = probe.
+### What the A/B demo shows
+
+Crash points are injected in-process, not by OS `kill -9`. C1–C4 run 5 times each. **A** redispatches blindly. **B** probes first.
 
 | Crash | Meaning |
 |-------|---------|
@@ -79,19 +73,49 @@ Crash points are injected in-process (not OS `kill -9`). C1–C4 × 5 each. **A*
 | A blind | 10 | 10 | 35 | 10/0/10 (50%) | 0 |
 | B probe | 20 | 0 | 25 | 10/5/0 (0%) | 0 |
 
-Reproduce: `moon run --target js examples/ab_eval`
+Group A’s “probe” column is a post-hoc measurement of the final log, not probes run during the run. Group B counts a probe only when status was `Unknown` (C1 redispatches with `probe=None` and is not counted).
 
-Notes: Group A “probe” column is a post-hoc measurement of the final log, not probes run during the run. Group B counts a probe only when status was `Unknown` (C1 redispatches with `probe=None` and is not counted).
+### How the native demo creates Unknown
 
-### How the demo creates Unknown (native)
+1. Spawn PowerShell/sh: append one side-effect log line, then sleep
+2. Parent waits briefly, then `Process.cancel()`
+3. Mark journal `Unknown`, probe the log → usually `ConfirmedDone` / `Skip`
 
-1. Spawn PowerShell/sh: append one side-effect log line, then sleep  
-2. Parent waits briefly, then `Process.cancel()`  
-3. Mark journal `Unknown`, probe Trace → usually `ConfirmedDone` / `Skip`
+A log read failure is not treated as zero lines. An I/O or environment failure becomes `StillUnknown` → `HumanQueue` (no redispatch). Only when the parent directory is accessible and the log file is missing do we treat that as never-appended (`ConfirmedNotDone` / `Retry`). An in-process empty string still means `ConfirmedNotDone` (C2).
 
-**Trace read failure ≠ 0 lines.** An I/O / environment failure becomes `StillUnknown` → `HumanQueue` (no redispatch). Only when the parent directory is accessible and the log file is missing do we treat that as never-appended (`ConfirmedNotDone` / Retry). In-process empty string still means ConfirmedNotDone (C2).
+## Core idea
 
-### Side-effect log contract
+```
+intent → DISPATCHED → DONE
+                   ↘ UNKNOWN → probe → CONFIRMED_DONE | CONFIRMED_NOT_DONE | STILL_UNKNOWN
+                                        Skip             Retry                HumanQueue
+```
+
+Probe runs only on `Unknown`. The happy path never probes. C1 (`Recorded`) still skips probe and redispatches, unless the log is a truncated residue — then recovery goes `HumanQueue` and does not append (`probe=None`, because C1 never probes).
+
+## Packages
+
+| Package | Targets | Role |
+|---------|---------|------|
+| `moon_tool_recovery/` | `+native+js+wasm-gc` | Journal + probe + reconcile + in-process A/B eval |
+| `native_tool/` | `native` | `@process` `side_effect_sleep` + cancel mid-sleep |
+| `examples/ab_eval/` | `+js+native+wasm-gc` | Prints the A/B table |
+| `examples/kill_resume/` | `native` | Cancel a real child process, then probe |
+
+## Develop this module
+
+```bash
+moon check --target js
+moon build --target js
+moon test --target js
+moon test --target native
+```
+
+CI (GitHub Actions) runs **fmt → check → build → test** on js, and **check → build → test** on native (`libssl-dev` on Ubuntu). Native `moon check` is `continue-on-error` because that step once failed immediately on runners; build and test are required.
+
+**Windows native:** install MSVC (“Desktop development with C++”), use *Developer PowerShell for VS*, or run `vcvars64.bat` in that shell.
+
+## Side-effect log contract
 
 Line format stays `SIDE_EFFECT <intent_id>`. A **complete record** is that line plus a terminating newline (`\n` or `\r\n`). Probe never treats a missing newline as “done” or “not done”.
 
@@ -155,7 +179,7 @@ Complete native writes:
 
 Tests seed a truncated residue with `write_text_raw` (`Set-Content -NoNewline` / `printf '%s'`), not with the append path.
 
-### Promise → test
+### Promise to test
 
 | Promise | Test |
 |---------|------|
@@ -193,10 +217,14 @@ This slice does **not** add length prefixes, checksums, fingerprint matching, an
 | `vectie/moongate` | Routing / usage | Not recovery |
 | `icyaaaww/moonguard` | File-plan preview | Not generic tool UNKNOWN |
 
-## Roadmap
+## Later hardening
 
 - Optional durable journal on disk
-- Short kill→resume demo recording
+- Length prefixes / checksums for the residual log cases above
+
+## Demo recording
+
+A short kill→resume recording is still planned: cancel the child process, probe the log, and skip redispatch. Until that clip is published, reproduce the same path with `moon run --target native examples/kill_resume`.
 
 ## License
 
