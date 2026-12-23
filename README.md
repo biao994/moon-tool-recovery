@@ -1,8 +1,10 @@
 # moon-tool-recovery
 
+Turn tool-side `UNKNOWN` into an actionable decision.
+
 English | [简体中文](https://github.com/biao994/moon-tool-recovery/blob/master/README.zh-CN.md)
 
-An Agent may call a tool, the tool may already have written its side effect, and the receipt may never come back. Blind retry can write twice. Giving up can skip work that never happened. This library records that uncertainty as `UNKNOWN`, looks at an observable side-effect log, then chooses `Skip`, `Retry`, or `HumanQueue`.
+An Agent may call a tool, the tool may already have written its side effect, and the receipt may never come back. Blind retry can write twice. Giving up can skip work that never happened. This library records that uncertainty as `UNKNOWN`, looks at an observable side-effect log, then chooses `Skip`, `Retry`, or `HumanQueue`. The library returns that decision; the caller skips the redispatch, retries the tool, or hands the case to a person.
 
 The caller must be able to observe that side effect. The demo contract is one complete log line: `SIDE_EFFECT <intent_id>` plus a newline. If the tool leaves no queryable trace, the probe can only return `StillUnknown`, and the decision is `HumanQueue`.
 

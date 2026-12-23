@@ -1,8 +1,10 @@
 # moon-tool-recovery
 
+把工具调用后的 `UNKNOWN` 收成可执行的裁决。
+
 [English](https://github.com/biao994/moon-tool-recovery/blob/master/README.md) | 简体中文
 
-Agent 调用了一个工具，工具可能已经写下副作用，回执却没有回来。盲目重试可能写两次；直接放弃又可能漏掉其实没做成的工作。这个库把这种不确定记成 `UNKNOWN`，先查看可观察的副作用日志，再决定 `Skip`、`Retry` 或 `HumanQueue`。
+Agent 调用了一个工具，工具可能已经写下副作用，回执却没有回来。盲目重试可能写两次；直接放弃又可能漏掉其实没做成的工作。这个库把这种不确定记成 `UNKNOWN`，先查看可观察的副作用日志，再裁决 `Skip`、`Retry` 或 `HumanQueue`（人工队列）。库给出裁决；跳过重派、重试工具、找人处理由调用方做。
 
 调用方必须能观察到这次副作用。演示约定是一行完整日志：`SIDE_EFFECT <intent_id>` 加换行。如果工具没有留下可查询的痕迹，probe 只能返回 `StillUnknown`，裁决就是 `HumanQueue`。
 
@@ -63,7 +65,7 @@ native 示例需要 C 工具链。Windows 请安装 MSVC（“使用 C++ 的桌�
 
 | 崩溃点 | 含义 |
 |--------|------|
-| C1 | 已记录 intent，尚未派出（不 probe 直接重派；若日志已是截断残片，则进人工队列） |
+| C1 | 已记录 intent，尚未派出（不 probe 直接重派；若日志已是截断残片，则进 `HumanQueue`） |
 | C2 | 已派出，副作用**尚未**追加 |
 | C3 | 副作用已完成，回执未写回 |
 | C4 | 已看到回执，状态未持久化 |
@@ -165,7 +167,7 @@ CI（GitHub Actions）在 js 上跑 **fmt → check → build → test**，在 n
 
 测试用 `write_text_raw`（`Set-Content -NoNewline` / `printf '%s'`）种下截断残片，不走追加入口。
 
-本切片**不**加入长度前缀、校验和、fingerprint 匹配、落盘 journal，也没有接上人工队列。这些留作后续加固。
+本切片**不**加入长度前缀、校验和、fingerprint 匹配、落盘 journal，也没有接上 `HumanQueue`。这些留作后续加固。
 
 ## 和附近项目的关系
 
